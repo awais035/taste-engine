@@ -1,0 +1,77 @@
+# Captures the whole taste library on 20 GitHub machines at once (~15-25 minutes).
+name: Capture taste library
+
+on:
+  workflow_dispatch:
+    inputs:
+      fast:
+        description: "Fast mode (skips mobile screenshots, ~2x faster)"
+        type: boolean
+        default: false
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+    defaults:
+      run:
+        working-directory: extractor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Capture shard ${{ matrix.shard }} of 20
+        run: node src/capture.mjs --shard ${{ matrix.shard }}/20 --concurrency 3 --out ../data ${{ inputs.fast && '--fast' || '' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: data-shard-${{ matrix.shard }}
+          path: data
+          retention-days: 3
+          if-no-files-found: warn
+
+  library:
+    needs: capture
+    if: always()
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extractor
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: data-shard-*
+          merge-multiple: true
+          path: data
+      - name: Merge logs and build the taste library
+        run: |
+          cat ../data/capture-log-shard*.jsonl > ../data/capture-log.jsonl 2>/dev/null || true
+          node src/build-library.mjs --data ../data --out ../library
+          node src/query.mjs "late-night ramen bar, bold, warm, playful" --library ../library --seed 7 > ../library/sample-query.json || true
+          echo "### Taste library built" >> $GITHUB_STEP_SUMMARY
+          node -e "const s=require('../library/stats.json');console.log('Sites: '+s.sites+'  \nPieces: '+s.pieces+'  \nBy kind: '+JSON.stringify(s.kinds))" >> $GITHUB_STEP_SUMMARY
+          echo "Failed sites: $(grep -c '"status":"error"' ../data/capture-log.jsonl 2>/dev/null || echo 0)" >> $GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: library
+          path: library
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: full-output-with-screenshots
+          path: |
+            data
+            library
+          retention-days: 7
