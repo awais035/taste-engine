@@ -71,7 +71,8 @@ async function scrollAndMeasureReveals(page) {
       }
     }
   });
-  const total = await page.evaluate(() => document.documentElement.scrollHeight);
+  await page.mouse.move(720, 450); // wheel events go to whatever is under the mouse (inner scroll areas too)
+  const total = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, ...Array.from(document.querySelectorAll('*')).filter((e) => /(auto|scroll)/.test(getComputedStyle(e).overflowY)).map((e) => e.scrollHeight)));
   const cap = Math.min(total, 30000);
   for (let y = 0; y < cap; y += WAIT.step) {
     await page.mouse.wheel(0, WAIT.step);
@@ -109,7 +110,7 @@ async function captureSite(browser, site) {
     await page.screenshot({ path: path.join(dir, 'hero-desktop.jpg'), type: 'jpeg', quality: 72 });
 
     const reveals = await scrollAndMeasureReveals(page);
-    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.evaluate(() => { window.scrollTo(0, 0); for (const e of document.querySelectorAll('*')) if (e.scrollTop > 0) e.scrollTop = 0; });
     await sleep(600);
     const dna = await page.evaluate(extractDNA);
     dna.motion.scrollReveals = reveals;

@@ -3,7 +3,6 @@
 export function extractDNA() {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
-  const docH = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
   const round = (n, d = 2) => Math.round(n * 10 ** d) / 10 ** d;
 
   const isVisible = (el, cs) => {
@@ -38,6 +37,30 @@ export function extractDNA() {
   const styleCache = new Map();
   const cs = (el) => { let s = styleCache.get(el); if (!s) { s = getComputedStyle(el); styleCache.set(el, s); } return s; };
 
+  // Real page height. Many award sites scroll inside a container or move content with transforms,
+  // so document.scrollHeight alone can say "one screen" for a long page.
+  const docScrollH = Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0);
+  let scrollRoot = null, rootScrollH = docScrollH;
+  for (const el of all) {
+    const s = cs(el);
+    if (/(auto|scroll)/.test(s.overflowY) && el.clientHeight >= vh * 0.8 && el.scrollHeight > rootScrollH * 1.2) { scrollRoot = el; rootScrollH = el.scrollHeight; }
+  }
+  let maxBottom = 0;
+  for (const el of all) { const r = el.getBoundingClientRect(); if (r.height > 0 && r.width > 0) maxBottom = Math.max(maxBottom, r.bottom + scrollY); }
+  const docH = Math.min(40000, Math.max(docScrollH, rootScrollH, maxBottom));
+
+  // What a piece of text actually sits on: nearest solid background, or 'media' (image/video/canvas/bg-image)
+  const pageBgRaw = (() => { const p = (x) => { const m = x && x.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); return (v.length > 3 ? v[3] : 1) > 0.05 ? v.slice(0, 3) : null; }; return p(getComputedStyle(document.body).backgroundColor) || p(getComputedStyle(document.documentElement).backgroundColor); })();
+  const backdropOf = (el) => {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const s = cs(n);
+      if (s.backgroundImage && s.backgroundImage.includes('url(')) return 'media';
+      const m = s.backgroundColor.match(/rgba?\(([^)]+)\)/);
+      if (m) { const v = m[1].split(/[ ,/]+/).filter(Boolean).map(Number); if ((v.length > 3 ? v[3] : 1) > 0.5) return v.slice(0, 3); }
+    }
+    return pageBgRaw || [255, 255, 255];
+  };
+
   // ---------- TYPOGRAPHY ----------
   const textRuns = [];
   for (const el of all) {
@@ -65,7 +88,8 @@ export function extractDNA() {
       italic: s.fontStyle === 'italic',
       align: s.textAlign,
       color: parseColor(s.color),
-      chars, words, y: r.y, x: r.x, w: r.w,
+      backdrop: backdropOf(el),
+      chars, words, y: r.y, x: r.x, w: r.w, h: r.h,
     });
   }
   // body size = size carrying the most characters
@@ -135,6 +159,8 @@ export function extractDNA() {
     pageBackground: rootBg.slice(0, 3),
     backgrounds: bgSamples.sort((a, b) => b.area - a.area).slice(0, 120).map((b) => [b.rgb, Math.round(b.area)]),
     text: textColors.map((t) => [t.rgb, t.weight]),
+    textOnBackdrop: textRuns.filter((t) => t.color).map((t) => [t.color.slice(0, 3), t.backdrop, t.chars]),
+    pageBackgroundExplicit: !!pageBgRaw,
     gradientCount,
     docArea: Math.round(vw * docH),
   };
@@ -179,7 +205,7 @@ export function extractDNA() {
 
   // ---------- LAYOUT / SECTIONS ----------
   const visKids = (el) => Array.from(el.children).filter((c) => { const s = cs(c); return isVisible(c, s) && !['SCRIPT', 'STYLE', 'NOSCRIPT', 'LINK'].includes(c.tagName); });
-  let container = document.body;
+  let container = scrollRoot || document.body;
   for (let i = 0; i < 8; i++) {
     const kids = visKids(container);
     const big = kids.filter((k) => k.getBoundingClientRect().height > docH * 0.8);
@@ -234,6 +260,7 @@ export function extractDNA() {
       rows: rows.length, maxCols,
       centeredShare: runs.length ? round(runs.filter((t) => t.align === 'center').length / runs.length, 2) : 0,
       horizontalOffset: round((avgCenter - vw / 2) / vw, 2),
+      topInset: runs.length ? Math.round(Math.min(...runs.map((t) => t.y)) - r.y) : null,
       sticky: s.position === 'sticky',
       display: s.display,
     };
@@ -276,7 +303,7 @@ export function extractDNA() {
   const builder = /framer/i.test(gen?.content || '') || /framerusercontent/.test(scripts) ? 'framer' : /webflow/i.test(gen?.content || '') || html.dataset.wfPage ? 'webflow' : /wordpress/i.test(gen?.content || '') ? 'wordpress' : /_next\//.test(scripts) ? 'nextjs' : /nuxt/.test(scripts) ? 'nuxt' : /shopify/.test(scripts) ? 'shopify' : 'unknown';
 
   return {
-    viewport: { w: vw, h: vh }, docHeightVh: round(docH / vh, 2),
+    viewport: { w: vw, h: vh }, docHeightVh: round(docH / vh, 2), innerScroll: !!scrollRoot,
     typography, colors, details, spacing, sections, nav, motion, builder,
     counts: { elements: all.length, images: document.images.length, links: document.links.length, svgs: document.querySelectorAll('svg').length },
   };

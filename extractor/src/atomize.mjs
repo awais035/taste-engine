@@ -1,7 +1,7 @@
 // Step 2: turn one site's raw DNA into tagged taste pieces.
 // A piece is a reusable design idea (type system, color logic, layout move, motion, details,
 // composition) with feeling scores, so the recipe engine can mix pieces from different sites.
-import { cluster, rgbToOklch, hueWarmth } from './color.mjs';
+import { cluster, rgbToOklch, rgbToOklab, oklabDist, hueWarmth } from './color.mjs';
 
 export const AXES = ['darkness', 'contrast', 'colorfulness', 'warmth', 'density', 'scale', 'softness', 'motion', 'asymmetry', 'formality', 'playfulness'];
 
@@ -34,15 +34,35 @@ export function classifyFamily(fam) {
 
 function colorPiece(dna) {
   const { colors } = dna;
-  const pageL = rgbToOklch(colors.pageBackground).l;
-  // Backgrounds overlap (parents contain children), so damp each sample by sqrt(area)
-  // and give the page background a solid base share.
-  const bgSamples = [{ rgb: colors.pageBackground, weight: Math.sqrt(colors.docArea) * 3 }]
+  // Area view: which background colors cover the page
+  const pageBase = colors.pageBackgroundExplicit === false ? 1 : 3;
+  const bgSamples = [{ rgb: colors.pageBackground, weight: Math.sqrt(colors.docArea) * pageBase }]
     .concat(colors.backgrounds.map(([rgb, area]) => ({ rgb, weight: Math.sqrt(area) })));
   const bg = cluster(bgSamples, 0.05);
   const ink = cluster(colors.text.map(([rgb, w]) => ({ rgb, weight: w })), 0.06);
-  const base = bg[0] || { l: pageL, c: 0, h: null, hex: '#ffffff' };
-  const text = ink[0] || { l: base.l > 0.5 ? 0.15 : 0.95, c: 0, h: null, hex: '#111111' };
+
+  // Reader view: what the text actually sits on. Text on images/video, or text that would be
+  // unreadable on its measured backdrop, is assumed to sit on the opposite lightness.
+  const pairs = (colors.textOnBackdrop || []).map(([t, b, chars]) => {
+    const tl = rgbToOklch(t).l;
+    let bl = b === 'media' ? null : rgbToOklch(b).l;
+    let media = b === 'media';
+    if (bl !== null && Math.abs(tl - bl) < 0.2) { bl = null; media = true; }
+    if (bl === null) bl = tl > 0.55 ? 0.15 : 0.92;
+    return { t, b: media ? null : b, tl, bl, chars };
+  });
+  const totalChars = pairs.reduce((s, p) => s + p.chars, 0) || 1;
+  const seenBgL = pairs.length ? pairs.reduce((s, p) => s + p.bl * p.chars, 0) / totalChars : null;
+  const readerContrast = pairs.length ? pairs.reduce((s, p) => s + Math.abs(p.tl - p.bl) * p.chars, 0) / totalChars : null;
+  const mediaShare = pairs.length ? pairs.filter((p) => !p.b).reduce((s, p) => s + p.chars, 0) / totalChars : 0;
+  // Base = the backdrop most text sits on; ink = the most common text color on it
+  const backdrops = cluster(pairs.filter((p) => p.b).map((p) => ({ rgb: p.b, weight: p.chars })), 0.05);
+  let base = backdrops[0] || bg[0] || { l: 1, c: 0, h: null, hex: '#ffffff' };
+  if (!backdrops.length && seenBgL !== null && seenBgL < 0.4) base = { l: seenBgL, c: 0, h: null, hex: '#111111', assumed: true };
+  const baseLab = base.rgb ? rgbToOklab(base.rgb) : null;
+  const inkOnBase = baseLab ? cluster(pairs.filter((p) => p.b && oklabDist(rgbToOklab(p.b), baseLab) < 0.05).map((p) => ({ rgb: p.t, weight: p.chars })), 0.06) : [];
+  const text = inkOnBase[0] || ink[0] || { l: base.l > 0.5 ? 0.15 : 0.95, c: 0, h: null, hex: '#111111' };
+
   const everything = [...bg.map((c) => ({ ...c, share: c.share * 0.75 })), ...ink.map((c) => ({ ...c, share: c.share * 0.25 }))];
   const chromatic = everything.filter((c) => c.c > 0.06);
   const accent = chromatic.filter((c) => c.hex !== base.hex).sort((a, b) => b.c * Math.sqrt(b.share) - a.c * Math.sqrt(a.share))[0] || null;
@@ -51,22 +71,24 @@ function colorPiece(dna) {
   const warmVotes = everything.reduce((s, c) => s + hueWarmth(c.h) * c.share * c.c, 0);
   const warmTotal = Math.max(0.02, everything.reduce((s, c) => s + c.share * c.c, 0));
   const paletteSize = everything.filter((c) => c.share > 0.015).length;
-  const contrast = Math.abs(base.l - text.l);
+  const contrast = readerContrast ?? Math.abs(base.l - text.l);
+  const lightness = seenBgL !== null ? 0.65 * seenBgL + 0.35 * base.l : base.l;
   const strategy = accent && accent.c > 0.12 && accent.share < 0.15 && avgChroma < 0.06 ? 'neutral-plus-accent'
     : avgChroma < 0.02 ? 'monochrome'
     : chromatic.length >= 3 ? 'multicolor'
     : 'tinted';
   return {
     attrs: {
-      mode: base.l < 0.4 ? 'dark' : base.l > 0.85 ? 'light' : 'mid',
+      mode: lightness < 0.4 ? 'dark' : lightness > 0.8 ? 'light' : 'mid',
       strategy,
-      base: base.hex, baseOklch: { l: base.l, c: base.c, h: base.h },
+      base: base.hex, baseOklch: { l: base.l, c: base.c, h: base.h }, baseAssumed: !!base.assumed,
       ink: text.hex,
       accent: accent ? { hex: accent.hex, l: accent.l, c: accent.c, h: accent.h, share: accent.share } : null,
       palette: everything.filter((c) => c.share > 0.01).slice(0, 8).map((c) => ({ hex: c.hex, l: c.l, c: c.c, h: c.h, share: r2(c.share) })),
       contrast: r2(contrast), paletteSize, gradients: colors.gradientCount > 3,
+      textOnMedia: r2(mediaShare),
     },
-    signals: { darkness: 1 - base.l, contrast, colorfulness: clamp(avgChroma / 0.12), warmth: 0.5 + 0.5 * clamp(warmVotes / warmTotal, -1, 1) },
+    signals: { darkness: 1 - lightness, contrast, colorfulness: clamp(avgChroma / 0.12), warmth: 0.5 + 0.5 * clamp(warmVotes / warmTotal, -1, 1) },
   };
 }
 
@@ -164,7 +186,9 @@ function compositionPiece(dna) {
   const variance = hs.reduce((a, b) => a + (b - mean) ** 2, 0) / (hs.length || 1);
   let bgSwitches = 0;
   for (let i = 1; i < secs.length; i++) if (JSON.stringify(secs[i].bg) !== JSON.stringify(secs[i - 1].bg) && secs[i].bg[0] !== null) bgSwitches++;
-  const pad = dna.spacing.sectionPaddingMedian || 0;
+  // Whitespace: how far text sits from the top of its section (median), falling back to CSS padding
+  const insets = secs.filter((s) => s.topInset !== null && s.topInset !== undefined && s.topInset >= 0 && s.chars > 0).map((s) => s.topInset).sort((a, b) => a - b);
+  const pad = insets.length ? insets[Math.floor(insets.length / 2)] : (dna.spacing.sectionPaddingMedian || 0);
   return {
     attrs: {
       sections: secs.length, pageLengthVh: dna.docHeightVh, rhythm: Math.sqrt(variance) > 0.6 ? 'varied' : 'even',
@@ -202,13 +226,20 @@ export function atomize(record) {
   for (const k of AXES) feel[k] = r2(clamp(feel[k]));
 
   const siteId = record.slug;
+  // Quality gate: pages captured mid-preloader, blank or canvas-only have nothing reliable to teach
+  const quality = [];
+  if (dna.typography.totalChars < 30) quality.push('almost-no-text');
+  if (!layouts.length) quality.push('no-sections');
+  if (!type.attrs.displayFamily) quality.push('no-fonts');
+  const excluded = dna.typography.totalChars < 30 && !layouts.length;
   const tags = deriveTags(feel, color.attrs, type.attrs, motion.attrs, detail.attrs, comp.attrs);
   const mk = (kind, p, i = '') => ({ id: `${siteId}:${kind}${i !== '' ? ':' + i : ''}`, site: siteId, kind, attrs: p.attrs, feel, weight, sourceCategory: site.sourceCategory });
+  if (excluded) return { site: { id: siteId, name: site.name, url: site.url, excluded: true, quality }, pieces: [] };
   const pieces = [
-    mk('type', type), mk('color', color), mk('motion', motion), mk('detail', detail), mk('composition', comp),
+    ...(type.attrs.displayFamily ? [mk('type', type)] : []), mk('color', color), mk('motion', motion), mk('detail', detail), mk('composition', comp),
     ...layouts.map((l, i) => ({ ...mk('layout', l, i), feel: { ...feel, asymmetry: r2(l.signals.asymmetry), density: r2((feel.density + l.signals.density) / 2) } })),
   ];
-  return { site: { id: siteId, name: site.name, url: site.url, award: site.award, sourceCategory: site.sourceCategory, weight, feel, tags }, pieces };
+  return { site: { id: siteId, name: site.name, url: site.url, award: site.award, sourceCategory: site.sourceCategory, weight, feel, tags, quality }, pieces };
 }
 
 function deriveTags(feel, color, type, motion, detail, comp) {
