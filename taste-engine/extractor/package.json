@@ -1,0 +1,23 @@
+{
+  "name": "taste-engine-extractor",
+  "version": "1.0.0",
+  "description": "Captures design DNA from reference sites and builds the taste library",
+  "main": "index.js",
+  "scripts": {
+    "test": "node test/run-test.mjs",
+    "capture": "node src/capture.mjs",
+    "library": "node src/build-library.mjs",
+    "query": "node src/query.mjs",
+    "setup": "npx playwright install chromium"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "csv-parse": "^7.0.3",
+    "p-limit": "^7.3.3",
+    "playwright": "^1.66.0",
+    "robots-parser": "^3.1.2"
+  },
+  "type": "module"
+}

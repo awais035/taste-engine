@@ -1,0 +1,21 @@
+{
+  // Taste Engine MCP server. Runs on the Cloudflare Workers free plan.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "taste-engine",
+  "main": "src/index.js",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "taste-engine",
+      // Filled in automatically by scripts/deploy.mjs (or paste the id from: npx wrangler d1 create taste-engine)
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  // Screenshots for the AI's self-review (free plan: ~10 browser minutes a day)
+  "browser": { "binding": "BROWSER" },
+  "observability": { "enabled": true }
+}
