@@ -11,7 +11,7 @@
       "binding": "DB",
       "database_name": "taste-engine",
       // Filled in automatically by scripts/deploy.mjs (or paste the id from: npx wrangler d1 create taste-engine)
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "df844aaf-c959-4d01-95a3-c11568ff34a4",
       "migrations_dir": "migrations"
     }
   ],
