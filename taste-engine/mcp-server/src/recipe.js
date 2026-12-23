@@ -141,7 +141,7 @@ export function buildRecipe({ feeling = {}, keywords = [], seed, memory = {}, av
   const labelFont = ta.uppercaseLabels && (target.formality ?? 0.5) < 0.8 ? matchFont('mono', { style: 'mono', role: 'text' }, seed + 3).font : null;
   const vw = clamp(clamp(ta.displaySizeVw || 6, 3.5, 16) * (target.scale !== undefined ? 0.75 + target.scale * 0.5 : 1), 3.5, 15);
   const ratio = clamp(ta.scaleRatio || 1.333, 1.2, 1.6);
-  const body = clamp(ta.bodySize || 17, 15, 20);
+  const body = clamp(ta.bodySize || 17, 16, 20);
   const typography = {
     display: { family: display.name, css: fontCss(display), weights: display.weights, character: `${display.style}, ${display.width}, ${display.tags.join(', ')}` },
     text: { family: text.name, css: fontCss(text), weights: text.weights },
@@ -149,7 +149,7 @@ export function buildRecipe({ feeling = {}, keywords = [], seed, memory = {}, av
     reference: { font: displayRef, from: type.piece.site, note: 'reference only: the free font above carries the same character' },
     scale: {
       display: `clamp(${Math.max(34, Math.round(vw * 4.3))}px, ${vw.toFixed(1)}vw, ${Math.round(vw * 14.4)}px)`,
-      h2: `clamp(${Math.round(body * ratio ** 3)}px, ${(vw * 0.42).toFixed(1)}vw, ${Math.round(body * ratio ** 5)}px)`,
+      h2: `clamp(${Math.max(30, Math.round(body * ratio ** 3))}px, ${(vw * 0.42).toFixed(1)}vw, ${Math.max(Math.round(body * ratio ** 5), Math.round(vw * 0.42 * 14.4))}px)`, // max follows the vw size so headings are never capped tiny
       h3: `${Math.round(body * ratio * ratio)}px`,
       body: `${body}px`, small: `${Math.round(body / ratio + 1)}px`, ratio: +ratio.toFixed(3),
     },

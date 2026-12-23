@@ -16,7 +16,7 @@ export function createStore(db, owner = 'owner') {
       return db.prepare('SELECT * FROM projects WHERE id = ? AND owner_id = ?').bind(pid, owner).first();
     },
     async listProjects() {
-      return (await db.prepare('SELECT id, name, slug, updated_at, published_at, last_check_score FROM projects WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 50').bind(owner).all()).results;
+      return (await db.prepare('SELECT id, name, updated_at, last_check_score FROM projects WHERE owner_id = ? ORDER BY updated_at DESC LIMIT 50').bind(owner).all()).results;
     },
     async setRecipe(pid, recipe) {
       await db.prepare('UPDATE projects SET recipe = ?, updated_at = ? WHERE id = ? AND owner_id = ?').bind(JSON.stringify(recipe), now(), pid, owner).run();
@@ -46,11 +46,8 @@ export function createStore(db, owner = 'owner') {
     async saveCheck(pid, result) {
       await db.prepare('UPDATE projects SET last_check_at = ?, last_check_score = ?, last_check_passed = ? WHERE id = ?').bind(now(), result.score, result.passed ? 1 : 0, pid).run();
     },
-    async publish(pid, slug) {
-      await db.prepare('UPDATE projects SET slug = ?, published_at = ?, updated_at = ? WHERE id = ? AND owner_id = ?').bind(slug, now(), now(), pid, owner).run();
-    },
-    async slugTaken(slug, pid) {
-      return !!(await db.prepare('SELECT id FROM projects WHERE slug = ? AND id != ?').bind(slug, pid).first());
+    async deleteProject(pid) {
+      await db.batch([db.prepare('DELETE FROM files WHERE project_id = ?').bind(pid), db.prepare('DELETE FROM projects WHERE id = ? AND owner_id = ?').bind(pid, owner)]);
     },
     async memory() {
       const rows = (await db.prepare('SELECT site, uses, last_used FROM memory WHERE owner_id = ? AND last_used > ?').bind(owner, now() - 30 * 864e5).all()).results;
@@ -63,16 +60,12 @@ export function createStore(db, owner = 'owner') {
   };
 }
 
-// Public serving (no owner check): preview by project id, published by slug
-export async function serveFile(db, { pid, slug }, path) {
-  const project = pid
-    ? await db.prepare('SELECT id FROM projects WHERE id = ?').bind(pid).first()
-    : await db.prepare('SELECT id FROM projects WHERE slug = ? AND published_at IS NOT NULL').bind(slug).first();
-  if (!project) return null;
+// Preview serving by project id (public by unguessable link, never indexed)
+export async function serveFile(db, pid, path) {
   const clean = (path || '').replace(/^\/+/, '') || 'index.html';
   const tries = [clean, clean.endsWith('/') ? clean + 'index.html' : clean + '/index.html', clean + '.html'];
   for (const t of tries) {
-    const f = await db.prepare('SELECT content FROM files WHERE project_id = ? AND path = ?').bind(project.id, t).first();
+    const f = await db.prepare('SELECT content FROM files WHERE project_id = ? AND path = ?').bind(pid, t).first();
     if (f) return { path: t, content: f.content };
   }
   return null;

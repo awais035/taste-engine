@@ -45,7 +45,6 @@ const slop = `<!doctype html><html><head><title>Ramen</title><style>body{font-fa
 await call('write_files', { project_id: pid, files: [{ path: 'index.html', content: slop }] });
 const slopCheck = textOf(await call('check_design', { project_id: pid }));
 ok(/ai-gradient/.test(slopCheck) && /generic-copy/.test(slopCheck) && /emoji-icons/.test(slopCheck) && /not passing/.test(slopCheck), `check_design catches the generic page (${slopCheck.split('\n')[0]})`);
-ok((await call('publish', { project_id: pid })).isError, 'publish refused while the check fails');
 
 // A page built from the recipe
 const r = recipe; const t = r.color.tokens;
@@ -72,9 +71,6 @@ ok(/Preview: http/.test(textOf(pv)), `preview responds (${pv.content.some((c) =>
 const page = await fetch(`${BASE}/p/${pid}/`);
 ok(page.status === 200 && (await page.text()).includes('eighteen hours'), 'preview link serves the page');
 
-const pub = textOf(await call('publish', { project_id: pid, slug: 'kinjo-ramen-' + pid.slice(0, 4) }));
-const siteUrl = pub.match(/Published: (\S+)/)?.[1];
-ok(!!siteUrl, `publish → ${siteUrl}`);
-const live = await fetch(siteUrl.replace(/^https?:\/\/[^/]+/, BASE));
-ok(live.status === 200, 'published site is served');
 ok(/Kinjo/.test(textOf(await call('list_files', {}))), 'list_files lists projects');
+const del = await call('delete_project', { project_id: pid, confirm: true });
+ok(!del.isError && (await fetch(`${BASE}/p/${pid}/`)).status === 404, 'delete_project removes the project and its preview');

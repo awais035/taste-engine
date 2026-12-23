@@ -6,7 +6,7 @@ import { checkDesign } from './check.js';
 import { createStore, MAX_FILE, MAX_PROJECT } from './store.js';
 import { screenshot } from './screenshot.js';
 
-export const INSTRUCTIONS = `Taste Engine builds distinctive, award-level websites (not generic AI sites). It holds a taste library measured from ${'~600'} award-winning sites and gives you concrete design decisions. You write the code; the engine supplies taste, checks and hosting.
+export const INSTRUCTIONS = `Eligo (eligo.design) builds distinctive, award-level websites, not generic AI sites. It holds a taste library measured from ~600 award-winning sites and gives you concrete design decisions. You write the code; Eligo supplies taste, checks and private previews.
 
 Always follow this workflow:
 1. start_project with the user's request.
@@ -16,7 +16,7 @@ Always follow this workflow:
 5. Call get_pattern for each layout move and get_motion for each technique you use.
 6. write_files: plain HTML/CSS/JS (no build step). Paste the recipe starter (font links, css_tokens, base_css). Use CSS variables, never stray colors or fonts. Images: real photos from images.unsplash.com URLs with descriptive alt text, or simple SVG.
 7. preview to see your work (screenshots), then check_design. Fix every error and most warnings. Iterate until it looks intentional.
-8. Show the user the preview link and ask for feedback. publish only when the user is happy.
+8. Show the user the private preview link and ask for feedback. Eligo does not publish or host live sites: when the user is happy, tell them to download the code from their Eligo dashboard (Projects → Download) and host it anywhere. Previews are private and never indexed; delete_project removes one for good.
 Write real, specific copy for the brand. Never use lorem ipsum or generic phrases.`;
 
 const S = (type, description, extra = {}) => ({ type, description, ...extra });
@@ -32,7 +32,7 @@ export const TOOLS = [
   { name: 'list_files', description: 'List the files in a project, or list all projects when project_id is omitted.', inputSchema: { type: 'object', properties: { project_id: S('string', 'Project id (optional)') } } },
   { name: 'preview', description: 'Screenshot the live page so you can see your work (desktop and/or mobile), plus the preview link. Screenshots are limited per day on the free plan, so use them at real checkpoints.', inputSchema: { type: 'object', properties: { project_id: S('string', 'Project id'), page: S('string', 'Path, default index.html'), view: { type: 'string', enum: ['desktop', 'mobile', 'both', 'none'], description: 'Default desktop' } }, required: ['project_id'] } },
   { name: 'check_design', description: 'Check the project for generic-AI patterns and quality problems (off-recipe fonts/colors, AI gradients, generic copy, emoji icons, template layouts, accessibility). Returns a score and fixes.', inputSchema: { type: 'object', properties: { project_id: S('string', 'Project id') }, required: ['project_id'] } },
-  { name: 'publish', description: 'Publish the site at a public link. Only after the user approves. Requires a passing check_design after the last change.', inputSchema: { type: 'object', properties: { project_id: S('string', 'Project id'), slug: S('string', 'URL name, e.g. kinjo-ramen'), override_reason: S('string', 'Only if publishing despite a failing check: why') }, required: ['project_id'] } },
+  { name: 'delete_project', description: 'Delete a project, its files and its preview link permanently. Only when the user asks.', inputSchema: { type: 'object', properties: { project_id: S('string', 'Project id'), confirm: S('boolean', 'Must be true: the user has confirmed the deletion') }, required: ['project_id', 'confirm'] } },
 ];
 
 const text = (t) => ({ content: [{ type: 'text', text: t }] });
@@ -40,8 +40,8 @@ const fail = (t) => ({ content: [{ type: 'text', text: t }], isError: true });
 const json = (o) => '```json\n' + JSON.stringify(o, null, 2) + '\n```';
 const EXT = /\.(html?|css|js|mjs|svg|json|txt|md|xml|webmanifest)$/i;
 
-export async function callTool(name, args, env, origin) {
-  const store = createStore(env.DB);
+export async function callTool(name, args, env, origin, ownerId = 'owner') {
+  const store = createStore(env.DB, ownerId);
   const previewUrl = (pid, page = '') => `${origin}/p/${pid}/${page}`;
   const needProject = async () => {
     const p = args.project_id && (await store.getProject(args.project_id));
@@ -53,7 +53,7 @@ export async function callTool(name, args, env, origin) {
     case 'start_project': {
       const pid = await store.createProject(String(args.name).slice(0, 80), String(args.brief || '').slice(0, 4000));
       const lib = librarySummary();
-      return text(`Project created.\n\nproject_id: ${pid}\npreview: ${previewUrl(pid)}\n\nNext: if the brief is missing brand personality, audience or real content, ask the user 2–4 short questions. Then call get_recipe with feeling scores (0–1) on these axes:\n${Object.entries(AXES).map(([k, d]) => `- ${k}: ${d}`).join('\n')}\n\nTaste library: ${lib.sites} reference sites, ${lib.pieces} design pieces.`);
+      return text(`Project created.\n\nproject_id: ${pid}\npreview: ${previewUrl(pid)}\n\nNext: if the brief is missing brand personality, audience or real content, ask the user 2–4 short questions. Then call get_recipe with feeling scores (0–1) on these axes:\n${Object.entries(AXES).map(([k, d]) => `- ${k}: ${d}`).join('\n')}\n\nEligo taste library: ${lib.sites} reference sites, ${lib.pieces} design pieces.`);
     }
 
     case 'get_recipe': {
@@ -126,7 +126,7 @@ This recipe is binding. Paste starter.font_links into <head>, starter.css_tokens
     case 'list_files': {
       if (!args.project_id) {
         const ps = await store.listProjects();
-        return text(ps.length ? ps.map((x) => `- ${x.name} (project_id ${x.id})${x.published_at ? ` published: ${origin}/sites/${x.slug}/` : ''} preview: ${previewUrl(x.id)}`).join('\n') : 'No projects yet.');
+        return text(ps.length ? ps.map((x) => `- ${x.name} (project_id ${x.id})preview: ${previewUrl(x.id)}`).join('\n') : 'No projects yet.');
       }
       const p = await needProject();
       const list = await store.listFiles(p.id);
@@ -154,18 +154,14 @@ This recipe is binding. Paste starter.font_links into <head>, starter.css_tokens
       const result = checkDesign(files, p.recipe ? JSON.parse(p.recipe) : null);
       await store.saveCheck(p.id, result);
       const lines = result.issues.map((i) => `- [${i.severity}] ${i.rule}: ${i.detail} → ${i.fix}`);
-      return text(`Design check: ${result.score}/100 ${result.passed ? '(passed)' : '(not passing yet)'}\n${lines.join('\n') || 'No issues found.'}\n\n${result.passed ? 'Show the user the preview and ask for feedback before publishing.' : 'Fix the issues, write_files, then check again.'}`);
+      return text(`Design check: ${result.score}/100 ${result.passed ? '(passed)' : '(not passing yet)'}\n${lines.join('\n') || 'No issues found.'}\n\n${result.passed ? 'Show the user the preview link and ask for feedback.' : 'Fix the issues, write_files, then check again.'}`);
     }
 
-    case 'publish': {
+    case 'delete_project': {
       const p = await needProject();
-      const fresh = p.last_check_at && (!p.last_write_at || p.last_check_at >= p.last_write_at);
-      if (!fresh) return fail('Run check_design after your last change before publishing.');
-      if (!p.last_check_passed && !args.override_reason) return fail(`The last design check did not pass (score ${p.last_check_score}). Fix the issues, or pass override_reason if the user insists.`);
-      const slug = String(args.slug || p.slug || p.name).toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || p.id;
-      if (await store.slugTaken(slug, p.id)) return fail(`The name "${slug}" is taken. Choose another slug.`);
-      await store.publish(p.id, slug);
-      return text(`Published: ${origin}/sites/${slug}/\nIt updates whenever you write files to this project.`);
+      if (args.confirm !== true) return fail('Ask the user to confirm, then call again with confirm: true.');
+      await store.deleteProject(p.id);
+      return text(`Deleted "${p.name}". Its files and preview link are gone.`);
     }
   }
   return fail(`Unknown tool ${name}`);
